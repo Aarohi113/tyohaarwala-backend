@@ -1,29 +1,63 @@
+
 const express = require('express');
 const router = express.Router();
 const multer = require('multer');
+
 const designController = require('../controllers/designController');
 const verifyAppProxy = require('../middleware/verifyAppProxy');
 const { proxyRateLimiter } = require('../middleware/rateLimiter');
 const { UPLOAD_LIMITS } = require('../config/constants');
 
-// Configure memory storage for streaming / memory-efficient buffer handling
+// Memory storage for uploaded design files
 const upload = multer({
   storage: multer.memoryStorage(),
+
   limits: {
     fileSize: UPLOAD_LIMITS.MAX_FILE_SIZE_BYTES,
-    files: 2
+    files: 14,
+    fields: 20
+  },
+
+  fileFilter: (req, file, callback) => {
+    const allowedTypes = [
+      'image/png',
+      'image/jpeg',
+      'image/jpg'
+    ];
+
+    if (!allowedTypes.includes(file.mimetype)) {
+      return callback(
+        new Error(`Unsupported file type: ${file.mimetype}`)
+      );
+    }
+
+    callback(null, true);
   }
 });
 
+// Accept all design package images
 const uploadFields = upload.fields([
+  // Transparent print artwork
   { name: 'frontImage', maxCount: 1 },
-  { name: 'backImage', maxCount: 1 }
+  { name: 'backImage', maxCount: 1 },
+
+  // Complete T-shirt previews
+  { name: 'frontPreview', maxCount: 1 },
+  { name: 'backPreview', maxCount: 1 },
+
+  // Original customer-uploaded images
+  { name: 'frontOriginalImages', maxCount: 5 },
+  { name: 'backOriginalImages', maxCount: 5 }
 ]);
 
 /**
- * App Proxy route for uploading customized front and back designs.
- * Endpoint: POST /api/proxy/upload-design
- * Through Shopify Proxy: POST https://<store>.myshopify.com/apps/product-designer/upload-design
+ * Shopify App Proxy design upload endpoint.
+ *
+ * Storefront:
+ * POST /apps/product-designer/upload-design
+ *
+ * Backend:
+ * POST /api/proxy/upload-design
  */
 router.post(
   ['/upload-design', '/'],
@@ -34,4 +68,3 @@ router.post(
 );
 
 module.exports = router;
-
