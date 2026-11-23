@@ -277,6 +277,43 @@ async function uploadDesign(req, res, next) {
       {}
     );
 
+    // -----------------------------------------
+    // Quick Design Options
+    // -----------------------------------------
+
+    const allowedFrontPositions = ['left', 'right', 'center'];
+    const allowedBackOptions = ['big', 'small', 'none'];
+    const allowedPrintColours = ['auto', 'full', 'white', 'black'];
+
+    const frontPosition = allowedFrontPositions.includes(body.frontPosition)
+      ? body.frontPosition
+      : 'center';
+
+    const backPrintOption = allowedBackOptions.includes(body.backPrintOption)
+      ? body.backPrintOption
+      : 'big';
+
+    const printColourMode = allowedPrintColours.includes(body.printColourMode)
+      ? body.printColourMode
+      : 'auto';
+
+    const hasCompanyName =
+      body.hasCompanyName === true ||
+      body.hasCompanyName === 'true';
+
+    const companyName = String(body.companyName || '')
+      .trim()
+      .slice(0, 100);
+
+    // Save Quick Design options in metadata
+    parsedAdditional.quickDesign = {
+      frontPosition,
+      backPrintOption,
+      printColourMode,
+      hasCompanyName,
+      companyName: hasCompanyName ? companyName : ''
+    };
+
     const frontMetadata = parseJsonField(
       body.frontMetadata,
       []
@@ -473,6 +510,16 @@ async function uploadDesign(req, res, next) {
       [LINE_ITEM_PROPERTIES.SIZE]: selectedSize,
       [LINE_ITEM_PROPERTIES.META_URL]: metadataResult.manifestUrl
     };
+
+    // Quick Design Shopify line item properties
+    cartProperties['Front Position'] = frontPosition;
+    cartProperties['Back Print'] = backPrintOption;
+    cartProperties['Print Colour'] = printColourMode;
+    cartProperties['Company Name Added'] = hasCompanyName ? 'Yes' : 'No';
+
+    if (hasCompanyName && companyName) {
+      cartProperties['Company Name'] = companyName;
+    }
 
     // Add preview URLs when available.
     if (previewDesigns.front) {
