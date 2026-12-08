@@ -60,6 +60,13 @@ const uploadFields = upload.fields([
  * POST /api/proxy/upload-design
  */
 router.post(
+  '/generate-logo',
+  proxyRateLimiter,
+  verifyAppProxy,
+  designController.generateLogo
+);
+
+router.post(
   ['/upload-design', '/'],
   proxyRateLimiter,
   verifyAppProxy,
