@@ -579,57 +579,151 @@ async function uploadDesign(req, res, next) {
 }
 
 
-/** Generate a logo image from a company name using Gemini Image generation.
- * Returns a data URL so the storefront can feed it into the existing preview
- * and upload-design pipeline. API key is server-side only.
+/**
+ * Generate a custom logo / artwork from a user's written description using
+ * Gemini Image generation.
+ *
+ * Accepts `prompt` (new customizer flow), `designPrompt`, `description`, or
+ * the legacy `companyName` field. Returns an image data URL so the storefront
+ * can add it to the existing Konva preview and upload-design pipeline.
+ * Gemini's image output is requested on a plain white background; the
+ * storefront's existing background-removal step should make it transparent.
+ * API key remains server-side only.
  */
 async function generateLogo(req, res, next) {
   try {
-    const companyName = String((req.body || {}).companyName || '').trim();
-    if (!companyName || companyName.length > 80) {
-      return res.status(400).json({ success: false, error: 'Enter a company name (maximum 80 characters).' });
+    const body = req.body || {};
+
+    // `companyName` remains supported for older storefront code.
+    const userPrompt = String(
+      body.prompt || body.designPrompt || body.description || body.companyName || ''
+    ).trim();
+
+    if (!userPrompt) {
+      return res.status(400).json({
+        success: false,
+        error: 'Please describe the logo or design you want to generate.'
+      });
     }
+
+    if (userPrompt.length > 500) {
+      return res.status(400).json({
+        success: false,
+        error: 'Your design description must be 500 characters or fewer.'
+      });
+    }
+
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
-      return res.status(503).json({ success: false, error: 'Logo generation is not configured yet. Please try again later.' });
+      return res.status(503).json({
+        success: false,
+        error: 'AI design generation is not configured yet. Please try again later.'
+      });
     }
 
     const model = process.env.GEMINI_IMAGE_MODEL || 'gemini-3.1-flash-image';
-    const prompt = [
-      `Create one original, professional, print-ready brand logo for the company named exactly: "${companyName}".`,
-      'Use a clean, memorable symbol and a simple brand wordmark. Spell the company name exactly as provided.',
-      'Use a transparent background if supported; otherwise use a plain pure white background.',
-      'No T-shirt, no mockup, no people, no watermark, no extra slogans, no presentation board.',
-      'Centered square composition, crisp high contrast artwork suitable for printing on apparel.'
+
+    const imagePrompt = [
+      'Create one original, high-quality, print-ready graphic design based on this exact user brief:',
+      `"${userPrompt}".`,
+      'The result must be a standalone piece of artwork or logo, not a product photograph.',
+      'Use a clean, polished, visually balanced composition with crisp, well-defined edges.',
+      'Place the complete artwork in the center of a square canvas with generous empty space around it.',
+      'Use a plain, solid, pure white background (#FFFFFF) only; do not create a scene, texture, gradient, shadow, mockup, or background objects.',
+      'Do not show a T-shirt, jacket, hoodie, person, mannequin, room, product mockup, watermark, border, or presentation board.',
+      'Do not add extra words, slogans, labels, or text that the user did not request.',
+      'If the brief requests text, reproduce the requested wording as accurately as possible.',
+      'Make the artwork suitable for placement as a chest print on apparel.'
     ].join(' ');
 
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: '1:1', imageSize: '1K' } }
-      }),
-      signal: AbortSignal.timeout(90000)
-    });
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-goog-api-key': apiKey
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: imagePrompt }] }],
+          generationConfig: {
+            responseModalities: ['TEXT', 'IMAGE'],
+            imageConfig: {
+              aspectRatio: '1:1',
+              imageSize: '1K'
+            }
+          }
+        }),
+        signal: AbortSignal.timeout(90000)
+      }
+    );
 
     const data = await response.json().catch(() => ({}));
+
     if (!response.ok) {
-      logger.error('Gemini logo generation failed:', { status: response.status, message: data.error?.message || 'Gemini request failed' });
-      return res.status(response.status >= 500 ? 502 : response.status).json({ success: false, error: data.error?.message || 'Gemini could not generate the logo.' });
+      const providerMessage = data.error?.message || 'Gemini request failed';
+      logger.error('Gemini custom design generation failed:', {
+        status: response.status,
+        message: providerMessage
+      });
+
+      return res.status(response.status >= 500 ? 502 : response.status).json({
+        success: false,
+        error: response.status === 429
+          ? 'AI design generation is busy right now. Please wait a moment and try again.'
+          : providerMessage
+      });
     }
 
-    const parts = data.candidates?.[0]?.content?.parts || [];
-    const imagePart = parts.find(part => part.inlineData?.data && /^image\//i.test(part.inlineData.mimeType || ''));
+    const candidates = data.candidates || [];
+    const parts = candidates[0]?.content?.parts || [];
+    const imagePart = parts.find(part =>
+      part.inlineData?.data && /^image\//i.test(part.inlineData.mimeType || '')
+    );
+
     if (!imagePart) {
-      return res.status(502).json({ success: false, error: 'Gemini did not return a logo image. Please try another company name.' });
+      const finishReason = candidates[0]?.finishReason;
+      logger.warn('Gemini returned no image for custom design generation:', {
+        finishReason: finishReason || 'unknown'
+      });
+
+      return res.status(502).json({
+        success: false,
+        error: 'Gemini could not create an image for that description. Please simplify your prompt and try again.'
+      });
     }
 
     const mimeType = imagePart.inlineData.mimeType || 'image/png';
     const imageDataUrl = `data:${mimeType};base64,${imagePart.inlineData.data}`;
-    return res.status(200).json({ success: true, imageDataUrl, companyName, source: 'gemini' });
+
+    logger.info('Gemini custom design generated successfully.', {
+      model,
+      promptLength: userPrompt.length,
+      mimeType
+    });
+
+    return res.status(200).json({
+      success: true,
+      imageDataUrl,
+      prompt: userPrompt,
+      // Kept for compatibility with older code expecting this property.
+      companyName: body.companyName ? String(body.companyName).trim() : undefined,
+      mimeType,
+      source: 'gemini'
+    });
   } catch (err) {
-    logger.error('Gemini logo generation error:', { message: err.message, stack: err.stack });
+    logger.error('Gemini custom design generation error:', {
+      message: err.message,
+      stack: err.stack
+    });
+
+    if (err.name === 'TimeoutError' || err.name === 'AbortError') {
+      return res.status(504).json({
+        success: false,
+        error: 'Design generation took too long. Please try again.'
+      });
+    }
+
     next(err);
   }
 }
