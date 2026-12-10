@@ -624,16 +624,20 @@ async function generateLogo(req, res, next) {
     const model = process.env.GEMINI_IMAGE_MODEL || 'gemini-3.1-flash-image';
 
     const imagePrompt = [
-      'Create one original, high-quality, print-ready graphic design based on this exact user brief:',
+      'Act as a senior brand identity designer and professional apparel-print graphic artist.',
+      'Create ONE original, premium-quality, production-ready logo or graphic artwork that follows this exact user brief:',
       `"${userPrompt}".`,
-      'The result must be a standalone piece of artwork or logo, not a product photograph.',
-      'Use a clean, polished, visually balanced composition with crisp, well-defined edges.',
-      'Place the complete artwork in the center of a square canvas with generous empty space around it.',
-      'Use a plain, solid, pure white background (#FFFFFF) only; do not create a scene, texture, gradient, shadow, mockup, or background objects.',
-      'Do not show a T-shirt, jacket, hoodie, person, mannequin, room, product mockup, watermark, border, or presentation board.',
-      'Do not add extra words, slogans, labels, or text that the user did not request.',
-      'If the brief requests text, reproduce the requested wording as accurately as possible.',
-      'Make the artwork suitable for placement as a chest print on apparel.'
+      'Follow the brief closely. Do not replace the requested subject, style, wording, or key visual idea with an unrelated concept.',
+      'The result must be a standalone logo/artwork asset, not a photograph, scene, product mockup, or marketing presentation.',
+      'QUALITY REQUIREMENTS (mandatory): use high-resolution, crisp, clean vector-like contours; precise geometry; smooth curves; sharp details; balanced proportions; clean spacing; strong visual hierarchy; legible typography; and a polished professional finish.',
+      'Use a deliberate, cohesive color palette with clear contrast. Avoid blurry, pixelated, noisy, muddy, distorted, unfinished, or overly complicated artwork.',
+      'Keep all important artwork fully inside the canvas. Center the complete design on a square canvas and leave comfortable clear space around it so no part is cropped.',
+      'BACKGROUND REQUIREMENT (mandatory): use a perfectly flat, uniform, pure white (#FFFFFF) background as a temporary removal matte. The background must contain absolutely no texture, pattern, gradient, scenery, shadows, glow, lighting effects, or decorative elements.',
+      'Keep the artwork itself visually separate from the white background with clean, well-defined outer edges so the storefront can remove the background and create a transparent PNG before placing the design.',
+      'Do not create a white canvas, white frame, white sticker border, drop shadow, or halo around the artwork. White areas that are genuinely part of the requested logo/artwork should remain part of the design and be clearly enclosed by the artwork.',
+      'Do not show a T-shirt, jacket, hoodie, person, mannequin, room, product mockup, watermark, border, frame, packaging, or presentation board.',
+      'Do not add any words, slogans, labels, signatures, or typography that the user did not request. If text is requested, reproduce the exact requested wording as accurately and legibly as possible; do not invent extra text.',
+      'Final output: one centered, clean-edged, high-quality square artwork asset suitable for transparent-background placement and professional apparel printing.'
     ].join(' ');
 
     const response = await fetch(
@@ -650,7 +654,7 @@ async function generateLogo(req, res, next) {
             responseModalities: ['TEXT', 'IMAGE'],
             imageConfig: {
               aspectRatio: '1:1',
-              imageSize: '1K'
+              imageSize: '2K'
             }
           }
         }),
