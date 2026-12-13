@@ -590,6 +590,109 @@ async function uploadDesign(req, res, next) {
  * storefront's existing background-removal step should make it transparent.
  * API key remains server-side only.
  */
+/**
+ * Process a customer-uploaded image with Knockout.
+ * Both effects are always derived from the original upload, in this order:
+ * background removal, then faithful 2x upscaling.
+ */
+async function processImageEffect(req, res, next) {
+  try {
+    const file = req.file;
+    if (!file || !file.buffer || !file.buffer.length) {
+      return res.status(400).json({ success: false, error: 'Please upload an image first.' });
+    }
+
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg'];
+    if (!allowedTypes.includes(file.mimetype)) {
+      return res.status(415).json({ success: false, error: 'Only PNG and JPG images are supported.' });
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      return res.status(413).json({ success: false, error: 'Image must be 5 MB or smaller.' });
+    }
+
+    const background = String(req.body?.background || 'false') === 'true';
+    const enhancement = String(req.body?.enhancement || 'false') === 'true';
+    if (!background && !enhancement) {
+      return res.status(400).json({ success: false, error: 'Select at least one image effect.' });
+    }
+
+    const apiKey = process.env.KNOCKOUT_API_KEY || process.env.KNOCKOUT_TOKEN;
+    if (!apiKey) {
+      return res.status(503).json({ success: false, error: 'Image processing is not configured. Please try again later.' });
+    }
+
+    const endpointBase = (process.env.KNOCKOUT_API_BASE_URL || 'https://useknockout--api.modal.run').replace(/\/$/, '');
+    let outputBuffer = file.buffer;
+    let outputMimeType = file.mimetype === 'image/jpg' ? 'image/jpeg' : file.mimetype;
+
+    async function callKnockout(path, inputBuffer, inputMimeType, fields) {
+      const form = new FormData();
+      const extension = inputMimeType === 'image/png' ? 'png' : (inputMimeType === 'image/webp' ? 'webp' : 'jpg');
+      form.append('file', new Blob([inputBuffer], { type: inputMimeType }), `customer-image.${extension}`);
+      Object.entries(fields || {}).forEach(([key, value]) => form.append(key, String(value)));
+
+      const response = await fetch(`${endpointBase}${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}` },
+        body: form,
+        signal: AbortSignal.timeout(150000)
+      });
+      if (!response.ok) {
+        const errorBody = await response.json().catch(() => ({}));
+        const message = errorBody.error || errorBody.message || `Knockout returned ${response.status}.`;
+        const error = new Error(message);
+        error.status = response.status;
+        error.requestId = errorBody.request_id;
+        throw error;
+      }
+      const contentType = response.headers.get('content-type') || 'image/png';
+      if (!contentType.startsWith('image/')) {
+        throw new Error('Knockout returned an unexpected response format.');
+      }
+      return { buffer: Buffer.from(await response.arrayBuffer()), mimeType: contentType.split(';')[0] };
+    }
+
+    if (background) {
+      const result = await callKnockout('/remove', outputBuffer, outputMimeType, { format: 'png' });
+      outputBuffer = result.buffer;
+      outputMimeType = result.mimeType;
+    }
+
+    if (enhancement) {
+      const result = await callKnockout('/upscale', outputBuffer, outputMimeType, { scale: 2, model: 'swin2sr', format: 'png' });
+      outputBuffer = result.buffer;
+      outputMimeType = result.mimeType;
+    }
+
+    return res.status(200).json({
+      success: true,
+      imageDataUrl: `data:${outputMimeType};base64,${outputBuffer.toString('base64')}`,
+      mimeType: outputMimeType,
+      effects: { background, enhancement }
+    });
+  } catch (err) {
+    logger.error('Knockout image effect failed:', {
+      message: err.message,
+      status: err.status,
+      requestId: err.requestId
+    });
+    const status = err.status === 401 || err.status === 402 || err.status === 413 || err.status === 422 || err.status === 429
+      ? err.status
+      : (err.name === 'TimeoutError' || err.name === 'AbortError' ? 504 : 502);
+    return res.status(status).json({
+      success: false,
+      error: status === 402
+        ? 'Knockout plan/credits are not sufficient for this effect.'
+        : status === 429
+          ? 'Image processing is busy. Please wait a moment and try again.'
+          : status === 504
+            ? 'Image processing took too long. Please try again.'
+            : (err.message || 'Image processing failed.'),
+      requestId: err.requestId
+    });
+  }
+}
+
 async function generateLogo(req, res, next) {
   try {
     const body = req.body || {};
@@ -733,6 +836,7 @@ async function generateLogo(req, res, next) {
 }
 
 module.exports = {
+  processImageEffect,
   generateLogo,
   uploadDesign,
   generateDesignId

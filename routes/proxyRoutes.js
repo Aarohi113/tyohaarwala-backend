@@ -35,6 +35,18 @@ const upload = multer({
   }
 });
 
+// Single image upload for customer-facing Knockout effects.
+const uploadEffectImage = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 5 },
+  fileFilter: (req, file, callback) => {
+    if (!['image/png', 'image/jpeg', 'image/jpg'].includes(file.mimetype)) {
+      return callback(new Error(`Unsupported file type: ${file.mimetype}`));
+    }
+    callback(null, true);
+  }
+}).single('file');
+
 // Accept all design package images
 const uploadFields = upload.fields([
   // Transparent print artwork
@@ -59,6 +71,14 @@ const uploadFields = upload.fields([
  * Backend:
  * POST /api/proxy/upload-design
  */
+router.post(
+  '/image-effect',
+  proxyRateLimiter,
+  verifyAppProxy,
+  uploadEffectImage,
+  designController.processImageEffect
+);
+
 router.post(
   '/generate-logo',
   proxyRateLimiter,
